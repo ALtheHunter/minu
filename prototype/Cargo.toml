@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["app", "crates/minu-platform"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Small and fast release builds. These settings change the measured sizes,
+# so keep them in sync with the numbers in README.md.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -1,0 +1,31 @@
+[package]
+name = "minu-platform"
+description = "Platform probes for the Minu prototype: idle time and quiet-time signals"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["dbus"]
+# D-Bus idle backends on Linux (GNOME Mutter, freedesktop ScreenSaver).
+# Tauri already links libdbus on Linux, so this adds no new system library.
+dbus = ["dep:dbus"]
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+] }
+winreg = "0.56"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9", optional = true }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.14", features = ["screensaver"] }

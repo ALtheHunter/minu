@@ -1,0 +1,119 @@
+name: Prototype
+
+# Builds and tests the tech stack prototype (prototype/) on Windows, Linux,
+# and macOS, and tests Linux idle detection on X11, Sway, GNOME, and KDE.
+on:
+  push:
+    branches: ["prototype/**"]
+    paths: ["prototype/**", ".github/workflows/prototype.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prototype-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: "2.12.6"
+
+jobs:
+  linux-idle:
+    name: Linux idle detection
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: prototype
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: prototype
+          key: idle
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libdbus-1-dev pkg-config xvfb xdotool sway wtype mutter dbus-daemon libglib2.0-bin
+          sudo apt-get install -y --no-install-recommends kwin-wayland kwin-wayland-backend-virtual \
+            || echo "KWin is not available; its tests will be skipped"
+      - name: Build the idle probe
+        run: cargo build -p minu-platform --example idle_probe
+      - name: Test
+        run: bash scripts/linux-idle-tests.sh target/debug/examples/idle_probe
+
+  app:
+    name: App on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, bundles: nsis }
+          - { name: Linux, os: ubuntu-24.04, bundles: "deb,appimage" }
+          - { name: macOS, os: macos-latest, bundles: "app,dmg" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: prototype
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: prototype
+          key: app
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libdbus-1-dev xvfb
+      - name: Unit tests
+        run: cargo test --workspace
+      - name: Build the app and installer
+        working-directory: prototype/app
+        run: npx --yes "@tauri-apps/cli@${{ env.TAURI_CLI_VERSION }}" build --bundles ${{ matrix.bundles }}
+      - name: Sizes
+        shell: bash
+        run: |
+          {
+            echo "### Sizes on ${{ matrix.name }}"
+            echo
+            echo "| File | Size |"
+            echo "|---|---|"
+            for f in target/release/minu-prototype target/release/minu-prototype.exe \
+                     target/release/bundle/*/*.exe target/release/bundle/*/*.deb \
+                     target/release/bundle/*/*.AppImage target/release/bundle/*/*.dmg; do
+              [ -f "$f" ] && echo "| $(basename "$f") | $(( $(wc -c < "$f") / 1024 )) KB |"
+            done
+            for d in target/release/bundle/macos/*.app; do
+              [ -d "$d" ] && echo "| $(basename "$d") (folder) | $(du -sk "$d" | cut -f1) KB |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test and memory (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: xvfb-run -a dbus-run-session -- bash scripts/smoke-unix.sh target/release/minu-prototype
+      - name: Smoke test and memory (macOS)
+        if: runner.os == 'macOS'
+        run: bash scripts/smoke-unix.sh target/release/minu-prototype
+      - name: Measure (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/measure.ps1 -StartupRuns 3 -IdleSeconds 30 -Breaks 2 -OutFile measure.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prototype-${{ matrix.name }}
+          path: |
+            prototype/target/release/bundle/nsis/*.exe
+            prototype/target/release/bundle/deb/*.deb
+            prototype/target/release/bundle/appimage/*.AppImage
+            prototype/target/release/bundle/dmg/*.dmg
+            prototype/measure.json
+          if-no-files-found: ignore
+          retention-days: 14
