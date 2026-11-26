@@ -63,6 +63,9 @@ struct Engine {
     phase: Phase,
     /// Active work time since the last break.
     worked: Duration,
+    /// Work time until the next break: the work interval, or the postpone
+    /// time after "In 5 minutes".
+    due: Duration,
     away: bool,
     /// Why a due break is waiting (in the user's language), if it is.
     waiting_for: Option<String>,
@@ -97,6 +100,7 @@ pub fn spawn(
                     None
                 }
             };
+            let due = settings.work;
             let mut engine = Engine {
                 app,
                 settings,
@@ -105,6 +109,7 @@ pub fn spawn(
                 idle,
                 phase: Phase::Working,
                 worked: Duration::ZERO,
+                due,
                 away: false,
                 waiting_for: None,
                 started: Instant::now(),
@@ -157,11 +162,12 @@ impl Engine {
             Command::Postpone => {
                 if matches!(self.phase, Phase::Break(_)) {
                     self.end_break("postponed");
-                    self.worked = self.settings.work.saturating_sub(self.settings.postpone);
+                    self.restart_timer(self.settings.postpone);
                 }
             }
             Command::Pause(length) => {
                 self.end_break("paused");
+                self.waiting_for = None;
                 self.phase = Phase::Paused {
                     until: Instant::now() + length,
                 };
@@ -219,7 +225,7 @@ impl Engine {
     fn tick_working(&mut self, elapsed: Duration, slept: bool) {
         if slept {
             log::write("the computer was asleep: counting it as a break");
-            self.worked = Duration::ZERO;
+            self.restart_timer(self.settings.work);
             return;
         }
         let idle = match &self.idle {
@@ -241,7 +247,7 @@ impl Engine {
                     "away for {} s: counting it as a break",
                     idle.as_secs()
                 ));
-                self.worked = Duration::ZERO;
+                self.restart_timer(self.settings.work);
             }
             return;
         }
@@ -250,7 +256,7 @@ impl Engine {
         }
 
         self.worked += elapsed;
-        if self.worked < self.settings.work {
+        if self.worked < self.due {
             return;
         }
         let quiet = signals::snapshot();
@@ -297,7 +303,7 @@ impl Engine {
     fn start_break(&mut self, cause: &str) {
         let started = Instant::now();
         self.breaks += 1;
-        self.worked = Duration::ZERO;
+        self.restart_timer(self.settings.work);
         let spec = overlay::Spec {
             end_epoch_ms: log::epoch_ms() + self.settings.break_len.as_millis(),
             total_secs: self.settings.break_len.as_secs(),
@@ -362,13 +368,21 @@ impl Engine {
     fn end_break(&mut self, reason: &str) {
         if let Phase::Break(run) = std::mem::replace(&mut self.phase, Phase::Working) {
             overlay::close(&self.app, &run.windows);
-            self.worked = Duration::ZERO;
+            self.restart_timer(self.settings.work);
             log::write(format!(
                 "break-end n={} reason={reason} after_ms={}",
                 self.breaks,
                 run.started.elapsed().as_millis()
             ));
         }
+    }
+
+    /// Starts counting work time towards the next break, due after `due`.
+    /// Whatever a break was waiting for no longer applies.
+    fn restart_timer(&mut self, due: Duration) {
+        self.worked = Duration::ZERO;
+        self.due = due;
+        self.waiting_for = None;
     }
 
     fn quit(&mut self) {
@@ -394,7 +408,7 @@ impl Engine {
                 } else if self.away {
                     s.get("tray.away")
                 } else {
-                    let left = self.settings.work.saturating_sub(self.worked);
+                    let left = self.due.saturating_sub(self.worked);
                     if left < Duration::from_secs(60) {
                         s.get("tray.next_break_soon")
                     } else {
