@@ -87,10 +87,10 @@ jobs:
             for f in target/release/minu-prototype target/release/minu-prototype.exe \
                      target/release/bundle/*/*.exe target/release/bundle/*/*.deb \
                      target/release/bundle/*/*.AppImage target/release/bundle/*/*.dmg; do
-              [ -f "$f" ] && echo "| $(basename "$f") | $(( $(wc -c < "$f") / 1024 )) KB |"
+              if [ -f "$f" ]; then echo "| $(basename "$f") | $(( $(wc -c < "$f") / 1024 )) KB |"; fi
             done
             for d in target/release/bundle/macos/*.app; do
-              [ -d "$d" ] && echo "| $(basename "$d") (folder) | $(du -sk "$d" | cut -f1) KB |"
+              if [ -d "$d" ]; then echo "| $(basename "$d") (folder) | $(du -sk "$d" | cut -f1) KB |"; fi
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Smoke test and memory (Linux, Xvfb)
