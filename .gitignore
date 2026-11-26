@@ -1,0 +1,37 @@
+# Secrets and local config: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.local.*
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+
+# Build output
+dist/
+build/
+out/
+target/
+bin/
+obj/
+release/
+
+# Dependencies
+node_modules/
+
+# Logs
+*.log
+logs/
