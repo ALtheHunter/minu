@@ -19,7 +19,10 @@ This is not the app. The real app will get its own architecture and code.
   stops; 5 minutes away counts as a break; so does sleep.
 - **Quiet-time signals (Windows):** a due break waits while any app uses the
   microphone or camera (you are probably in a call), or while a full-screen app
-  or presentation is running.
+  or presentation is running. It asks Windows live: the running recording
+  sessions in the audio system for the microphone, and the Media Foundation
+  sensor activity monitor for the camera. Any app counts, not only a list of
+  known call apps.
 - **Translations:** all text lives in [`app/ui/i18n`](app/ui/i18n), shared by the
   tray menu and the break window. Persian is right-to-left, with Persian digits.
 
@@ -95,6 +98,7 @@ Try it with the probe:
 cargo run -p minu-platform --example idle_probe                  # print the idle time
 cargo run -p minu-platform --example idle_probe -- check --inject  # Windows self test
 cargo run -p minu-platform --example signals_probe -- --seconds 60 # watch the quiet-time signals
+cargo run -p minu-platform --example signals_probe -- record 10    # open the microphone for 10 s (run it next to the watcher)
 ```
 
 [`scripts/linux-idle-tests.sh`](scripts/linux-idle-tests.sh) tests the Linux

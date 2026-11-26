@@ -3,9 +3,13 @@
 //!
 //! The prototype implements these on Windows only:
 //!
-//! - **Microphone and camera in use**, read from the same registry keys that
-//!   drive the Windows privacy indicator (`CapabilityAccessManager`). No
-//!   special permission is needed, and no audio or video is touched.
+//! - **Microphone in use:** the running recording sessions in the Windows
+//!   audio system (WASAPI), with the app that owns each one.
+//! - **Camera in use:** the Media Foundation sensor activity monitor.
+//!
+//!   Both are live, need no special permission, and never touch audio or
+//!   video. (The registry keys behind the privacy settings are not used for
+//!   this: newer Windows 11 builds stopped updating them.)
 //! - **Full screen and presentation mode**, from `SHQueryUserNotificationState`,
 //!   the API Windows itself uses to hold back notifications.
 //!

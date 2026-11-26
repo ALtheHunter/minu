@@ -4,8 +4,11 @@
 //! signals_probe [--seconds N]
 //!     Print the signals now, then every change for N seconds (default 0).
 //! signals_probe history
-//!     Windows: list every app that has used the microphone or camera,
-//!     with the time of its last use. Shows that the registry is readable.
+//!     Windows: list the apps that the registry says have used the
+//!     microphone or camera. Newer Windows 11 builds stopped updating it.
+//! signals_probe record N
+//!     Windows: keep the default microphone open for N seconds (default 10),
+//!     without reading the audio, to test detection from another process.
 //! ```
 
 use std::time::{Duration, Instant};
@@ -18,9 +21,13 @@ fn main() {
         println!("quiet-time signals are not implemented on this platform in the prototype");
         return;
     }
-    if args.first().map(String::as_str) == Some("history") {
-        history();
-        return;
+    match args.first().map(String::as_str) {
+        Some("history") => return history(),
+        Some("record") => {
+            let seconds = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10);
+            return record(seconds);
+        }
+        _ => {}
     }
     let seconds: u64 = match args.as_slice() {
         [flag, n] if flag == "--seconds" => n.parse().unwrap_or(0),
@@ -76,7 +83,7 @@ fn history() {
         println!("{capability}: {} apps on record", uses.len());
         for u in uses.iter().take(8) {
             let state = if u.in_use {
-                "IN USE NOW".to_string()
+                "IN USE (by the record)".to_string()
             } else {
                 format!("last used {}", ago(u.last_start))
             };
@@ -87,3 +94,43 @@ fn history() {
 
 #[cfg(not(windows))]
 fn history() {}
+
+/// Opens the default microphone in shared mode for `seconds`, so Windows
+/// sees a running recording session. The audio is never read.
+#[cfg(windows)]
+fn record(seconds: u64) {
+    use windows::Win32::Media::Audio::{
+        AUDCLNT_SHAREMODE_SHARED, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eCapture, eConsole,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    };
+
+    // SAFETY: plain COM calls; the format is freed after use.
+    let result: windows::core::Result<()> = unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        (|| {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let format = client.GetMixFormat()?;
+            let init = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10_000_000, 0, format, None);
+            CoTaskMemFree(Some(format as *const _));
+            init?;
+            client.Start()?;
+            println!("recording session open for {seconds} s (pid {})", std::process::id());
+            std::thread::sleep(Duration::from_secs(seconds));
+            client.Stop()?;
+            Ok(())
+        })()
+    };
+    match result {
+        Ok(()) => println!("recording session closed"),
+        Err(error) => println!("could not open the microphone: {error}"),
+    }
+}
+
+#[cfg(not(windows))]
+fn record(_seconds: u64) {}

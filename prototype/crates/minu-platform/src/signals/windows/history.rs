@@ -1,13 +1,13 @@
-//! Windows quiet-time signals.
+//! Past microphone and camera use, from the registry keys behind the
+//! Windows privacy settings ("Recent activity").
+//!
+//! Only for the probe's `history` view. Do not use it to decide whether a
+//! device is in use now: newer Windows 11 builds stopped updating these
+//! keys, so a call can be going on while the registry still shows a
+//! months-old record. The live checks are in `microphone.rs` and `camera.rs`.
 
-use windows_sys::Win32::UI::Shell::{
-    QUNS_APP, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
-    SHQueryUserNotificationState,
-};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
-
-use super::{Fullscreen, QuietSignals};
 
 const CONSENT_STORE: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
@@ -17,36 +17,15 @@ const CONSENT_STORE: &str =
 pub struct DeviceUse {
     /// A short app name, such as `Teams.exe` or `Microsoft.WindowsCamera`.
     pub app: String,
-    /// True while the app is using the device.
+    /// True if the record says the app has not stopped yet.
     pub in_use: bool,
     /// When the app last started using the device (Windows FILETIME).
     pub last_start: u64,
-    /// When the app last stopped (Windows FILETIME), or 0 while in use.
+    /// When the app last stopped (Windows FILETIME), or 0.
     pub last_stop: u64,
 }
 
-pub(super) fn snapshot() -> QuietSignals {
-    let in_use = |capability| {
-        device_uses(capability)
-            .into_iter()
-            .filter(|u| u.in_use)
-            .map(|u| u.app)
-            .collect()
-    };
-    QuietSignals {
-        microphone: in_use("microphone"),
-        camera: in_use("webcam"),
-        fullscreen: match notification_state() {
-            Some(QUNS_BUSY) | Some(QUNS_APP) => Some(Fullscreen::App),
-            Some(QUNS_RUNNING_D3D_FULL_SCREEN) => Some(Fullscreen::Game),
-            Some(QUNS_PRESENTATION_MODE) => Some(Fullscreen::Presentation),
-            _ => None,
-        },
-    }
-}
-
-/// Every app that has used `capability` ("microphone" or "webcam"),
-/// from the registry keys behind the Windows privacy indicator.
+/// Every app on record for `capability` ("microphone" or "webcam").
 pub fn device_uses(capability: &str) -> Vec<DeviceUse> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let Ok(root) = hkcu.open_subkey(format!(r"{CONSENT_STORE}\{capability}")) else {
@@ -72,20 +51,11 @@ pub fn device_uses(capability: &str) -> Vec<DeviceUse> {
     uses
 }
 
-/// The raw `QUERY_USER_NOTIFICATION_STATE`, or `None` if the call failed.
-pub fn notification_state() -> Option<i32> {
-    let mut state = 0;
-    // SAFETY: `state` is a valid out pointer.
-    let result = unsafe { SHQueryUserNotificationState(&mut state) };
-    (result >= 0).then_some(state)
-}
-
 fn read_use(key: &RegKey, app: String) -> Option<DeviceUse> {
     let last_start: u64 = key.get_value("LastUsedTimeStart").ok()?;
     let last_stop: u64 = key.get_value("LastUsedTimeStop").unwrap_or(0);
     Some(DeviceUse {
         app,
-        // Windows writes 0 as the stop time while the device is in use.
         in_use: last_start != 0 && last_stop == 0,
         last_start,
         last_stop,
@@ -117,12 +87,5 @@ mod tests {
             packaged_app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe"),
             "Microsoft.WindowsCamera"
         );
-    }
-
-    #[test]
-    fn snapshot_does_not_fail() {
-        // The values depend on the machine; this only checks the calls work.
-        let _ = snapshot();
-        assert!(notification_state().is_some());
     }
 }

@@ -271,17 +271,27 @@ impl Engine {
         self.start_break("timer");
     }
 
+    /// For example "microphone in use (Telegram, Zoom)".
     fn quiet_reason(&self, quiet: &QuietSignals) -> String {
-        let key = if !quiet.microphone.is_empty() {
-            "quiet.microphone"
+        let none: &[String] = &[];
+        let (key, apps) = if !quiet.microphone.is_empty() {
+            ("quiet.microphone", &quiet.microphone[..])
         } else if !quiet.camera.is_empty() {
-            "quiet.camera"
+            ("quiet.camera", &quiet.camera[..])
         } else if quiet.fullscreen == Some(Fullscreen::Presentation) {
-            "quiet.presentation"
+            ("quiet.presentation", none)
         } else {
-            "quiet.fullscreen"
+            ("quiet.fullscreen", none)
         };
-        self.strings.get(key)
+        let reason = self.strings.get(key);
+        if apps.is_empty() {
+            return reason;
+        }
+        let names: Vec<&str> = apps
+            .iter()
+            .map(|app| app.strip_suffix(".exe").unwrap_or(app))
+            .collect();
+        format!("{reason} ({})", names.join(", "))
     }
 
     fn start_break(&mut self, cause: &str) {

@@ -16,6 +16,19 @@ dbus = ["dep:dbus"]
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]
+# COM APIs: audio sessions (microphone) and the camera activity monitor.
+# Tauri already uses this version, so it adds little to the build.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+] }
+# Needed by the `implement` macro for the camera monitor's callback.
+windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",
