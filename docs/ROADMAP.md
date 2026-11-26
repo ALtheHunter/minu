@@ -42,6 +42,24 @@ This is a living plan. Items move as the project takes shape.
 - [ ] Project website
 - [ ] Optional: Microsoft Store and Flathub listings
 
+## Phase 4: Beyond breaks
+
+- [ ] Focus sessions (Pomodoro-style work and rest cycles)
+- [ ] Custom recurring reminders (water, posture, anything you like)
+- [ ] Countdown timers and stopwatches
+- [ ] Routines: a sequence of timed steps, such as a stretching set
+- [ ] Profiles (for example, "office day" and "home day")
+
+## Design principle: one engine, many features
+
+Breaks are the first feature, not the whole app. Keep the core split into parts that do not depend on the break UI:
+
+- **Scheduler engine:** intervals, countdowns, idle detection, pause and resume, work hours, do-not-disturb rules
+- **Activities:** what happens when a timer fires (a break, a focus session, a reminder, a routine step)
+- **Presenters:** how it is shown (toast, small window, full-screen overlay, sound)
+
+A new feature should then be a new activity type, with no change to the engine.
+
 ## Open decisions
 
 ### Tech stack
@@ -53,7 +71,7 @@ This is a living plan. Items move as the project takes shape.
 | .NET + Avalonia (C#) | Native feel, single language | Smaller ecosystem for tray and overlay work on Linux |
 | Qt (C++ or Python) | Mature and native on both platforms | Heavier toolchain, licensing to check if sold |
 
-Current leaning: **Tauri 2**, because a background app should be light.
+Current leaning: **Tauri 2**, because a background app should be light. Its Rust core is a good home for the scheduler engine.
 
 ### Licensing and contributions
 
