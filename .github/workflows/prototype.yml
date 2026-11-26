@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libdbus-1-dev pkg-config xvfb xdotool sway wtype mutter dbus-daemon libglib2.0-bin
+            libdbus-1-dev pkg-config xvfb xdotool sway wtype mutter dbus-daemon libglib2.0-bin python3-gi
           sudo apt-get install -y --no-install-recommends kwin-wayland kwin-wayland-backend-virtual \
             || echo "KWin is not available; its tests will be skipped"
       - name: Build the idle probe
