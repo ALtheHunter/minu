@@ -122,7 +122,13 @@ $env:MINU_WORK_SECS = 30; $env:MINU_BREAK_OPACITY = 0.6; $env:MINU_BREAK_FADE = 
   while the windows fade in, and the fade out comes after the full break.
   While a window fades out, clicks already pass through it.
 - **Window style:** drag the window by its background; resize it from its
-  edges. It stays on top.
+  edges. It stays on top, and the next break opens where you left it, on
+  each monitor (until you quit; the real app will save it). It never takes
+  the keyboard focus, so you can keep typing; click it to use Esc.
+- **Keyboard focus:** no break window takes the focus while it loads hidden
+  during the notice. A full-screen break gives the focus to the main
+  monitor's window when it appears, so Esc works; the other monitors' windows
+  never take it.
 - **The bubbles scene** is plain CSS: only `transform` and `opacity` change,
   which the browser engine's compositor moves on the graphics chip without
   redrawing the page. It is paused until the window is on screen, and it

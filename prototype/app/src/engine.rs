@@ -24,7 +24,7 @@ use crate::i18n::Strings;
 use crate::log;
 use crate::notice;
 use crate::overlay;
-use crate::settings::{Lang, Settings, Transition};
+use crate::settings::{Lang, Settings, Style, Transition};
 use crate::tray::{self, Tray};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -117,6 +117,8 @@ struct Engine {
     waiting_apps: Vec<String>,
     /// Apps the user chose not to wait for. The prototype forgets them on quit.
     ignored_apps: Vec<String>,
+    /// Where the user left window-style break windows (until quit).
+    places: overlay::Places,
     started: Instant,
     last_tick: Instant,
     last_wall: SystemTime,
@@ -161,6 +163,7 @@ pub fn spawn(
                 waiting_for: None,
                 waiting_apps: Vec::new(),
                 ignored_apps: Vec::new(),
+                places: overlay::Places::default(),
                 started: Instant::now(),
                 last_tick: Instant::now(),
                 last_wall: SystemTime::now(),
@@ -423,7 +426,7 @@ impl Engine {
             opacity: self.settings.notice_opacity,
         };
         let notice = notice::open(&self.app, &spec);
-        let labels = overlay::open(&self.app, &self.overlay_spec());
+        let labels = overlay::open(&self.app, &self.overlay_spec(), &mut self.places);
         log::write(format!(
             "notice-start secs={} windows={} build_ms={}",
             length.as_secs(),
@@ -456,7 +459,12 @@ impl Engine {
         if let Phase::Notice(run) = std::mem::replace(&mut self.phase, Phase::Working) {
             notice::close(&self.app, run.notice.as_deref());
             // The windows were never shown: no fade.
-            overlay::close(&self.app, &run.windows.labels, Duration::ZERO);
+            overlay::close(
+                &self.app,
+                &run.windows.labels,
+                Duration::ZERO,
+                &mut self.places,
+            );
             log::write(format!("notice-cancelled reason={reason}"));
         }
     }
@@ -477,7 +485,10 @@ impl Engine {
                 ));
                 run.windows
             }
-            _ => BreakWindows::new(overlay::open(&self.app, &self.overlay_spec())),
+            _ => {
+                let spec = self.overlay_spec();
+                BreakWindows::new(overlay::open(&self.app, &spec, &mut self.places))
+            }
         };
         log::write(format!(
             "break-start n={} cause={cause} windows={} build_ms={}",
@@ -485,8 +496,11 @@ impl Engine {
             windows.labels.len(),
             started.elapsed().as_millis()
         ));
-        for label in &windows.ready {
-            self.show_window(label, windows.is_primary(label));
+        // The main monitor's window last, so it keeps the focus.
+        let mut order: Vec<&String> = windows.ready.iter().collect();
+        order.sort_by_key(|label| windows.is_primary(label));
+        for label in order {
+            self.show_window(label, windows.is_primary(label), None);
         }
         self.phase = Phase::Break(BreakRun {
             started,
@@ -515,9 +529,14 @@ impl Engine {
                 }
                 windows.ready.push(label.clone());
                 let primary = windows.is_primary(&label);
+                let main = windows
+                    .labels
+                    .first()
+                    .filter(|main| !primary && windows.ready.contains(main))
+                    .cloned();
                 let since_start = run.started.elapsed();
                 let countdown = run.ends;
-                self.show_window(&label, primary);
+                self.show_window(&label, primary, main.as_deref());
                 log::write(format!(
                     "break-window-ready {label} ms={}",
                     since_start.as_millis()
@@ -556,10 +575,18 @@ impl Engine {
         ));
     }
 
-    /// Shows a break window; the primary monitor's one gets the focus.
-    fn show_window(&self, label: &str, primary: bool) {
-        if !self.settings.test_hidden {
-            overlay::show(&self.app, label, primary);
+    /// Shows a break window; see `overlay::show` for who gets the focus.
+    /// `main`: the main monitor's window, if it is already on screen. Showing
+    /// another window can take the focus from it, so a full-screen break
+    /// gives it back.
+    fn show_window(&self, label: &str, primary: bool, main: Option<&str>) {
+        if self.settings.test_hidden {
+            return;
+        }
+        let style = self.settings.look.style;
+        overlay::show(&self.app, label, primary, style);
+        if let (Style::Fullscreen, Some(main)) = (style, main) {
+            overlay::focus(&self.app, main);
         }
     }
 
@@ -570,8 +597,10 @@ impl Engine {
             return;
         };
         let windows = &run.windows;
+        let main = windows.labels.first().map(String::as_str);
         for label in windows.labels.iter().filter(|l| !windows.ready.contains(l)) {
-            self.show_window(label, windows.is_primary(label));
+            let primary = windows.is_primary(label);
+            self.show_window(label, primary, main.filter(|_| !primary));
             log::write(format!("break-window-timeout {label}"));
         }
         self.start_countdown(true);
@@ -586,6 +615,7 @@ impl Engine {
                 &self.app,
                 &run.windows.labels,
                 self.settings.look.fade_time(),
+                &mut self.places,
             );
             self.restart_timer(self.settings.work);
             log::write(format!(
