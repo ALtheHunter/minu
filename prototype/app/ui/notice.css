@@ -1,0 +1,84 @@
+/* The notice before a break: a small card in a corner of the screen. The
+   window is transparent; --alpha (from the app) sets how solid the card is. */
+:root {
+  color-scheme: dark;
+  --alpha: 0.88;
+  --bg: 14 30 37; /* the break page background, as RGB */
+  --text: #eef4f2;
+  --accent: #6fd3b8;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+}
+
+:lang(fa) {
+  font-family: "Segoe UI", Tahoma, "Vazirmatn", "Noto Sans Arabic", system-ui, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  cursor: default;
+  user-select: none;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 100%;
+  padding: 0 1.1rem;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 14px;
+  background: rgb(var(--bg) / var(--alpha));
+  color: var(--text);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+
+body.visible .card {
+  opacity: 1;
+}
+
+.dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+#text {
+  margin: 0;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+#fill {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 200ms linear;
+}
+
+[dir="rtl"] #fill {
+  transform-origin: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  #fill {
+    transition: none;
+  }
+}

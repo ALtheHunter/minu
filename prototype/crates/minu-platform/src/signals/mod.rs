@@ -21,7 +21,18 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{DeviceUse, device_uses, notification_state};
+pub use windows::{DeviceUse, audio_sessions, device_uses, notification_state};
+
+/// A running audio session: an app recording or playing sound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioSession {
+    /// The app's program file name, such as `ms-teams.exe`.
+    pub app: String,
+    /// Recording (microphone) or playing (speakers).
+    pub recording: bool,
+    /// The current peak level from 0.0 (silence) to 1.0, if Windows says.
+    pub peak: Option<f32>,
+}
 
 /// What kind of full-screen activity is running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

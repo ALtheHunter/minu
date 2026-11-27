@@ -8,9 +8,11 @@
 // Release builds have no console window on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod badge;
 mod engine;
 mod i18n;
 mod log;
+mod notice;
 mod overlay;
 mod settings;
 mod tray;

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test for Linux and macOS (for CI): runs the prototype with short
-# timers (two 6-second breaks, then it quits by itself) and prints memory
-# use while it waits in the tray, during a break, and after the break.
+# timers (two 6-second breaks, each after a 3-second notice, then it quits by
+# itself) and prints memory use while it waits in the tray, during a break,
+# and after the break.
 #
 # Linux: run it inside a display and a D-Bus session, for example
 #   xvfb-run -a dbus-run-session -- scripts/smoke-unix.sh target/release/minu-prototype
@@ -15,8 +16,9 @@ set -euo pipefail
 
 APP=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 LOG=$(mktemp)
-export MINU_LOG=$LOG MINU_WORK_SECS=8 MINU_BREAK_SECS=6 MINU_IDLE_PAUSE_SECS=1000000 \
-    MINU_IDLE_RESET_SECS=1000000 MINU_IGNORE_QUIET=1 MINU_EXIT_AFTER_SECS=45
+export MINU_LOG=$LOG MINU_WORK_SECS=8 MINU_BREAK_SECS=6 MINU_NOTICE_SECS=3 \
+    MINU_IDLE_PAUSE_SECS=1000000 MINU_IDLE_RESET_SECS=1000000 MINU_IGNORE_QUIET=1 \
+    MINU_EXIT_AFTER_SECS=45
 
 wait_for() { # pattern, occurrence (1-based)
     for _ in $(seq 1 600); do

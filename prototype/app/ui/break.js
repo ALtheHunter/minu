@@ -1,13 +1,12 @@
 // Break window. The app passes its settings in window.__MINU_BREAK__:
-// endAt (Unix time in ms), total (seconds), lang ("en" or "fa"), primary (bool).
+// total (seconds), lang ("en" or "fa"), primary (bool).
+//
+// The countdown starts only when the app calls window.minuStartCountdown,
+// once every break window is on screen. Until then the full time shows, so
+// a slow start never shortens the break.
 
 const { invoke } = window.__TAURI__.core;
-const config = window.__MINU_BREAK__ ?? {
-  endAt: Date.now() + 20_000,
-  total: 20,
-  lang: "en",
-  primary: true,
-};
+const config = window.__MINU_BREAK__ ?? { total: 20, lang: "en", primary: true };
 const RING_LENGTH = 2 * Math.PI * 52; // the circle's radius is 52 in break.html
 
 async function main() {
@@ -30,8 +29,9 @@ async function main() {
   const progress = document.getElementById("progress");
   const secondsLeft = document.getElementById("seconds-left");
   progress.style.strokeDasharray = RING_LENGTH;
+  let endAt = null; // Unix time in ms, once the countdown runs
   const update = () => {
-    const left = Math.max(0, config.endAt - Date.now());
+    const left = endAt === null ? config.total * 1000 : Math.max(0, endAt - Date.now());
     const seconds = Math.ceil(left / 1000);
     count.textContent = numbers.format(seconds);
     secondsLeft.textContent = t("break.seconds_left", { seconds });
@@ -39,6 +39,12 @@ async function main() {
   };
   update();
   setInterval(update, 250);
+  window.minuStartCountdown = (at) => {
+    if (endAt === null) {
+      endAt = at;
+      update();
+    }
+  };
 
   document.getElementById("skip").addEventListener("click", () => invoke("skip_break"));
   document.getElementById("postpone").addEventListener("click", () => invoke("postpone_break"));

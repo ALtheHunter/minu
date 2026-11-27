@@ -9,6 +9,10 @@
 //! signals_probe record N
 //!     Windows: keep the default microphone open for N seconds (default 10),
 //!     without reading the audio, to test detection from another process.
+//! signals_probe audio N
+//!     Windows: every second for N seconds (default 120), list the apps
+//!     recording and playing sound, with their peak level (0 to 100).
+//!     Shows whether an app that holds the microphone is really in a call.
 //! ```
 
 use std::time::{Duration, Instant};
@@ -26,6 +30,10 @@ fn main() {
         Some("record") => {
             let seconds = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10);
             return record(seconds);
+        }
+        Some("audio") => {
+            let seconds = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(120);
+            return audio(seconds);
         }
         _ => {}
     }
@@ -95,13 +103,51 @@ fn history() {
 #[cfg(not(windows))]
 fn history() {}
 
+/// Prints the running audio sessions every second.
+#[cfg(windows)]
+fn audio(seconds: u64) {
+    let started = Instant::now();
+    println!("time   recording (peak 0-100)           | playing (peak 0-100)");
+    while started.elapsed() < Duration::from_secs(seconds) {
+        let sessions = signals::audio_sessions();
+        let list = |recording: bool| {
+            let items: Vec<String> = sessions
+                .iter()
+                .filter(|s| s.recording == recording)
+                .map(|s| {
+                    let app = s.app.strip_suffix(".exe").unwrap_or(&s.app);
+                    match s.peak {
+                        Some(peak) => format!("{app} {:.0}", peak * 100.0),
+                        None => format!("{app} ?"),
+                    }
+                })
+                .collect();
+            if items.is_empty() {
+                "-".to_string()
+            } else {
+                items.join(", ")
+            }
+        };
+        println!(
+            "{:>4} s  {:<32} | {}",
+            started.elapsed().as_secs(),
+            list(true),
+            list(false)
+        );
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(not(windows))]
+fn audio(_seconds: u64) {}
+
 /// Opens the default microphone in shared mode for `seconds`, so Windows
 /// sees a running recording session. The audio is never read.
 #[cfg(windows)]
 fn record(seconds: u64) {
     use windows::Win32::Media::Audio::{
-        AUDCLNT_SHAREMODE_SHARED, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-        eCapture, eConsole,
+        AUDCLNT_SHAREMODE_SHARED, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+        eConsole,
     };
     use windows::Win32::System::Com::{
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
@@ -120,7 +166,10 @@ fn record(seconds: u64) {
             CoTaskMemFree(Some(format as *const _));
             init?;
             client.Start()?;
-            println!("recording session open for {seconds} s (pid {})", std::process::id());
+            println!(
+                "recording session open for {seconds} s (pid {})",
+                std::process::id()
+            );
             std::thread::sleep(Duration::from_secs(seconds));
             client.Stop()?;
             Ok(())

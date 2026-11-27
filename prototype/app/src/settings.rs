@@ -27,6 +27,27 @@ impl Lang {
     }
 }
 
+/// Which corner of the main screen the notice before a break appears in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
+impl Corner {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "top-right" => Some(Corner::TopRight),
+            "top-left" => Some(Corner::TopLeft),
+            "bottom-right" => Some(Corner::BottomRight),
+            "bottom-left" => Some(Corner::BottomLeft),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub lang: Lang,
@@ -40,6 +61,15 @@ pub struct Settings {
     pub idle_pause: Duration,
     /// Idle this long: it counts as a break.
     pub idle_reset: Duration,
+    /// A small notice appears this long before a break (zero: no notice).
+    pub notice: Duration,
+    pub notice_corner: Corner,
+    /// How see-through the notice is: 1.0 is solid.
+    pub notice_opacity: f64,
+    /// After a call or full-screen app ends, a due break waits this long.
+    pub after_quiet: Duration,
+    /// Show the time to the next break on the tray icon.
+    pub tray_counter: bool,
     /// For measurements: break even when a quiet-time signal says wait.
     pub ignore_quiet: bool,
     /// For measurements: quit cleanly after this long.
@@ -60,6 +90,17 @@ impl Settings {
             postpone: seconds("MINU_POSTPONE_SECS", 5 * 60),
             idle_pause: seconds("MINU_IDLE_PAUSE_SECS", 60),
             idle_reset: seconds("MINU_IDLE_RESET_SECS", 5 * 60),
+            notice: seconds("MINU_NOTICE_SECS", 10),
+            notice_corner: std::env::var("MINU_NOTICE_CORNER")
+                .ok()
+                .and_then(|name| Corner::from_name(&name))
+                .unwrap_or(Corner::TopRight),
+            notice_opacity: std::env::var("MINU_NOTICE_OPACITY")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(0.88, |v| v.clamp(0.2, 1.0)),
+            after_quiet: seconds("MINU_AFTER_QUIET_SECS", 60),
+            tray_counter: std::env::var("MINU_TRAY_COUNTER").map_or(true, |v| v != "0"),
             ignore_quiet: std::env::var("MINU_IGNORE_QUIET").is_ok_and(|v| v == "1"),
             exit_after: std::env::var("MINU_EXIT_AFTER_SECS")
                 .ok()

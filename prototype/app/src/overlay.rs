@@ -1,7 +1,9 @@
 //! Break windows: one borderless, always-on-top window per monitor.
 //!
 //! Each window starts hidden. The page calls `break_ready` once its content
-//! is in place, and only then does the engine show the window.
+//! is in place, and only then does the engine show the window. The countdown
+//! starts when every window is on screen, so a slow start never shortens the
+//! break.
 
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
@@ -13,8 +15,6 @@ use crate::settings::Lang;
 const BACKGROUND: Color = Color(14, 30, 37, 255);
 
 pub struct Spec {
-    /// When the break ends, as Unix time in milliseconds.
-    pub end_epoch_ms: u128,
     pub total_secs: u64,
     pub lang: Lang,
 }
@@ -38,8 +38,7 @@ pub fn open(app: &AppHandle, spec: &Spec) -> Vec<String> {
         let size = *monitor.size();
         let scale = monitor.scale_factor();
         let config = format!(
-            "window.__MINU_BREAK__ = {{ endAt: {}, total: {}, lang: \"{}\", primary: {} }};",
-            spec.end_epoch_ms,
+            "window.__MINU_BREAK__ = {{ total: {}, lang: \"{}\", primary: {} }};",
             spec.total_secs,
             spec.lang.code(),
             index == 0
@@ -95,6 +94,14 @@ pub fn show(app: &AppHandle, label: &str, focus: bool) {
         if focus {
             let _ = window.set_focus();
         }
+    }
+}
+
+/// Starts the countdown on a break window: the break ends at `end_epoch_ms`
+/// (Unix time in milliseconds).
+pub fn start_countdown(app: &AppHandle, label: &str, end_epoch_ms: u128) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.eval(format!("window.minuStartCountdown?.({end_epoch_ms})"));
     }
 }
 

@@ -34,7 +34,7 @@ if (Test-Path $Log) { Remove-Item $Log }
 $settings = @{
     MINU_LOG = $Log; MINU_WORK_SECS = '6'; MINU_BREAK_SECS = '2'; MINU_IDLE_PAUSE_SECS = '1000000'
     MINU_IDLE_RESET_SECS = '1000000'; MINU_IGNORE_QUIET = '1'; MINU_TEST_HIDDEN = '1'
-    MINU_EXIT_AFTER_SECS = "$($Cycles * 12 + 30)"
+    MINU_NOTICE_SECS = '0'; MINU_EXIT_AFTER_SECS = "$($Cycles * 12 + 30)"
 }
 foreach ($name in $settings.Keys) { Set-Item "env:$name" $settings[$name] }
 $process = Start-Process -FilePath $Exe -PassThru

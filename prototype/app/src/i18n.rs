@@ -54,12 +54,12 @@ impl Strings {
         text
     }
 
-    /// A whole number in this language's digits (Persian: ۰۱۲۳۴۵۶۷۸۹).
-    pub fn number(&self, n: u64) -> String {
-        let digits = n.to_string();
+    /// `text` with its digits written in this language's digits (Persian:
+    /// ۰۱۲۳۴۵۶۷۸۹).
+    pub fn digits(&self, text: &str) -> String {
         match self.lang {
-            Lang::En => digits,
-            Lang::Fa => digits
+            Lang::En => text.to_string(),
+            Lang::Fa => text
                 .chars()
                 .map(|c| match c.to_digit(10) {
                     Some(d) => char::from_u32(0x06F0 + d).unwrap_or(c),
@@ -87,14 +87,14 @@ mod tests {
 
     #[test]
     fn persian_digits() {
-        assert_eq!(Strings::load(Lang::Fa).number(2059), "۲۰۵۹");
-        assert_eq!(Strings::load(Lang::En).number(2059), "2059");
+        assert_eq!(Strings::load(Lang::Fa).digits("2059"), "۲۰۵۹");
+        assert_eq!(Strings::load(Lang::En).digits("2059"), "2059");
     }
 
     #[test]
     fn placeholders() {
         let fa = Strings::load(Lang::Fa);
-        let text = fa.fill("tray.next_break", &[("minutes", fa.number(12))]);
-        assert!(text.contains("۱۲"), "{text}");
+        let text = fa.fill("tray.next_break", &[("time", fa.digits("12:05"))]);
+        assert!(text.contains("۱۲:۰۵"), "{text}");
     }
 }

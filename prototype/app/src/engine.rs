@@ -1,11 +1,16 @@
 //! The break timer. It runs on its own thread; the tray menu and the break
 //! windows send it commands through a channel.
 //!
-//! Every 2 seconds it reads the idle time and decides:
+//! Every second it reads the idle time and decides:
 //! - idle for `idle_reset` or more: the user was away, which counts as a break;
 //! - idle for `idle_pause` or more: the user is away, so work time stops;
-//! - otherwise work time grows. When it reaches `work`, a break starts,
-//!   unless a quiet-time signal (microphone, camera, full screen) says wait.
+//! - otherwise work time grows. Shortly before a break (`notice`), a small
+//!   notice appears and the break windows load hidden, so they can appear at
+//!   once. The break's countdown starts only when every window is on screen.
+//!
+//! A break waits while a quiet-time signal is on (microphone, camera, full
+//! screen). When the signal ends, the break comes `after_quiet` later, so
+//! people can finish their notes after a call.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
@@ -14,13 +19,15 @@ use minu_platform::idle::IdleMonitor;
 use minu_platform::signals::{self, Fullscreen, QuietSignals};
 use tauri::AppHandle;
 
+use crate::badge::Badge;
 use crate::i18n::Strings;
 use crate::log;
+use crate::notice;
 use crate::overlay;
 use crate::settings::{Lang, Settings};
-use crate::tray::Tray;
+use crate::tray::{self, Tray};
 
-const TICK: Duration = Duration::from_secs(2);
+const TICK: Duration = Duration::from_secs(1);
 /// A tick this much later than planned means the computer was asleep.
 const SLEEP_GAP: Duration = Duration::from_secs(30);
 /// The shortest idle time we care about (event-based idle backends need it).
@@ -34,6 +41,8 @@ pub enum Command {
     Postpone,
     Pause(Duration),
     Resume,
+    /// Stop waiting for the apps a due break waits for (until quit).
+    StopWaiting,
     SetLang(Lang),
     WindowReady(String),
     Quit,
@@ -41,17 +50,52 @@ pub enum Command {
 
 enum Phase {
     Working,
-    Paused { until: Instant },
+    /// A break starts at `ends`. The notice is on screen and the break
+    /// windows load hidden.
+    Notice(NoticeRun),
+    Paused {
+        until: Instant,
+    },
     Break(BreakRun),
 }
 
-struct BreakRun {
+struct NoticeRun {
     started: Instant,
     ends: Instant,
-    /// Window labels, primary monitor first.
-    windows: Vec<String>,
-    /// Windows already shown.
-    shown: Vec<String>,
+    notice: Option<String>,
+    windows: BreakWindows,
+}
+
+struct BreakRun {
+    /// When the break was started; its windows may still be loading.
+    started: Instant,
+    windows: BreakWindows,
+    /// When the break ends, once the countdown runs (Instant and Unix ms).
+    ends: Option<(Instant, u128)>,
+}
+
+/// Break window labels, primary monitor first, and the ones whose page has
+/// loaded.
+struct BreakWindows {
+    labels: Vec<String>,
+    ready: Vec<String>,
+}
+
+impl BreakWindows {
+    fn new(labels: Vec<String>) -> Self {
+        Self {
+            labels,
+            ready: Vec::new(),
+        }
+    }
+
+    fn all_ready(&self) -> bool {
+        self.ready.len() >= self.labels.len()
+    }
+
+    fn is_primary(&self, label: &str) -> bool {
+        self.labels.first().is_some_and(|first| first == label)
+    }
 }
 
 struct Engine {
@@ -64,15 +108,18 @@ struct Engine {
     /// Active work time since the last break.
     worked: Duration,
     /// Work time until the next break: the work interval, or the postpone
-    /// time after "In 5 minutes".
+    /// time after "In 5 minutes", or `after_quiet` after a call.
     due: Duration,
     away: bool,
     /// Why a due break is waiting (in the user's language), if it is.
     waiting_for: Option<String>,
+    /// The apps it is waiting for (microphone or camera).
+    waiting_apps: Vec<String>,
+    /// Apps the user chose not to wait for. The prototype forgets them on quit.
+    ignored_apps: Vec<String>,
     started: Instant,
     last_tick: Instant,
     last_wall: SystemTime,
-    shown_status: String,
     breaks: u32,
 }
 
@@ -112,10 +159,11 @@ pub fn spawn(
                 due,
                 away: false,
                 waiting_for: None,
+                waiting_apps: Vec::new(),
+                ignored_apps: Vec::new(),
                 started: Instant::now(),
                 last_tick: Instant::now(),
                 last_wall: SystemTime::now(),
-                shown_status: String::new(),
                 breaks: 0,
             };
             engine.show_status();
@@ -144,11 +192,23 @@ impl Engine {
         }
     }
 
+    /// Wakes when the next whole second of the shown countdown begins, so the
+    /// tray's seconds never skip, or sooner if a phase ends.
     fn next_wake(&self) -> Duration {
-        match &self.phase {
-            Phase::Break(run) => run.ends.saturating_duration_since(Instant::now()).min(TICK),
+        let until = |at: Instant| at.saturating_duration_since(Instant::now());
+        let wake = match &self.phase {
+            Phase::Break(BreakRun {
+                ends: Some((ends, _)),
+                ..
+            }) => until(*ends),
+            Phase::Notice(run) => until(run.ends),
+            Phase::Working if self.waiting_for.is_none() && !self.away => {
+                let left = self.due.saturating_sub(self.worked);
+                Duration::from_nanos(u64::from(left.subsec_nanos())) + Duration::from_millis(5)
+            }
             _ => TICK,
-        }
+        };
+        wake.min(TICK)
     }
 
     fn handle(&mut self, command: Command) {
@@ -166,8 +226,10 @@ impl Engine {
                 }
             }
             Command::Pause(length) => {
+                self.cancel_notice("paused");
                 self.end_break("paused");
                 self.waiting_for = None;
+                self.waiting_apps.clear();
                 self.phase = Phase::Paused {
                     until: Instant::now() + length,
                 };
@@ -179,14 +241,21 @@ impl Engine {
                     log::write("resume");
                 }
             }
+            Command::StopWaiting => {
+                if self.waiting_for.is_some() && !self.waiting_apps.is_empty() {
+                    log::write(format!("stop waiting for {:?}", self.waiting_apps));
+                    self.ignored_apps.append(&mut self.waiting_apps);
+                    self.waiting_for = None;
+                    // The user wants the break: show the notice, then the break.
+                    self.due = self.worked + self.settings.notice;
+                }
+            }
             Command::SetLang(lang) => {
                 self.settings.lang = lang;
                 self.strings = Strings::load(lang);
-                if let Some(tray) = &self.tray {
+                if let Some(tray) = &mut self.tray {
                     tray.relabel(&self.strings);
                 }
-                self.waiting_for = None;
-                self.shown_status.clear();
                 log::write(format!("language={}", lang.code()));
             }
             Command::WindowReady(label) => self.window_ready(label),
@@ -205,13 +274,13 @@ impl Engine {
         let slept = elapsed.max(wall_elapsed) > TICK + SLEEP_GAP;
 
         match &self.phase {
-            Phase::Break(run) if now >= run.ends => self.end_break("completed"),
-            Phase::Break(run)
-                if run.started.elapsed() > READY_TIMEOUT && run.shown.len() < run.windows.len() =>
-            {
-                self.show_late_windows()
-            }
-            Phase::Break(_) => {}
+            Phase::Break(run) => match run.ends {
+                Some((ends, _)) if now >= ends => self.end_break("completed"),
+                None if run.started.elapsed() >= READY_TIMEOUT => self.show_late_windows(),
+                _ => {}
+            },
+            Phase::Notice(run) if now >= run.ends => self.notice_over(),
+            Phase::Notice(_) => {}
             Phase::Paused { until } if now >= *until => {
                 self.phase = Phase::Working;
                 log::write("pause over");
@@ -256,29 +325,66 @@ impl Engine {
         }
 
         self.worked += elapsed;
-        if self.worked < self.due {
+        if self.due.saturating_sub(self.worked) > self.settings.notice {
             return;
         }
-        let quiet = signals::snapshot();
-        if quiet.is_quiet() && !self.settings.ignore_quiet {
-            let reason = self.quiet_reason(&quiet);
-            if self.waiting_for.as_ref() != Some(&reason) {
-                log::write(format!(
-                    "break waiting: microphone={:?} camera={:?} fullscreen={:?}",
-                    quiet.microphone, quiet.camera, quiet.fullscreen
-                ));
-            }
+        // The break is near. It waits during a call or a full-screen app.
+        if let Some(reason) = self.quiet_reason() {
             self.waiting_for = Some(reason);
+            // The timer holds here until the quiet time is over.
+            self.worked = self.worked.min(self.due);
             return;
         }
         if self.waiting_for.take().is_some() {
-            log::write("quiet time over");
+            log::write(format!(
+                "quiet time over: break in {} s",
+                self.settings.after_quiet.as_secs()
+            ));
+            self.due = self.worked + self.settings.after_quiet;
+            if self.settings.after_quiet > self.settings.notice {
+                return;
+            }
         }
-        self.start_break("timer");
+        let left = self.due.saturating_sub(self.worked);
+        if self.settings.notice.is_zero() || left.is_zero() {
+            self.start_break("timer");
+        } else {
+            self.start_notice(left);
+        }
+    }
+
+    /// Why a break should wait now, if it should: for example "microphone in
+    /// use (Telegram, Zoom)". Apps the user chose not to wait for don't count.
+    fn quiet_reason(&mut self) -> Option<String> {
+        if self.settings.ignore_quiet {
+            return None;
+        }
+        let mut quiet = signals::snapshot();
+        let ignored = &self.ignored_apps;
+        let wanted = |app: &String| !ignored.iter().any(|i| i.eq_ignore_ascii_case(app));
+        quiet.microphone.retain(wanted);
+        quiet.camera.retain(wanted);
+        if !quiet.is_quiet() {
+            self.waiting_apps.clear();
+            return None;
+        }
+        let reason = self.describe(&quiet);
+        if self.waiting_for.as_ref() != Some(&reason) {
+            log::write(format!(
+                "break waiting: microphone={:?} camera={:?} fullscreen={:?}",
+                quiet.microphone, quiet.camera, quiet.fullscreen
+            ));
+        }
+        let mut apps = quiet.microphone;
+        apps.extend(quiet.camera);
+        apps.sort();
+        apps.dedup();
+        self.waiting_apps = apps;
+        Some(reason)
     }
 
     /// For example "microphone in use (Telegram, Zoom)".
-    fn quiet_reason(&self, quiet: &QuietSignals) -> String {
+    fn describe(&self, quiet: &QuietSignals) -> String {
         let none: &[String] = &[];
         let (key, apps) = if !quiet.microphone.is_empty() {
             ("quiet.microphone", &quiet.microphone[..])
@@ -293,81 +399,186 @@ impl Engine {
         if apps.is_empty() {
             return reason;
         }
-        let names: Vec<&str> = apps
-            .iter()
-            .map(|app| app.strip_suffix(".exe").unwrap_or(app))
-            .collect();
+        let names: Vec<&str> = apps.iter().map(|app| app_name(app)).collect();
         format!("{reason} ({})", names.join(", "))
+    }
+
+    fn overlay_spec(&self) -> overlay::Spec {
+        overlay::Spec {
+            total_secs: self.settings.break_len.as_secs(),
+            lang: self.settings.lang,
+        }
+    }
+
+    /// Shows the notice and loads the break windows hidden; the break starts
+    /// after `length`.
+    fn start_notice(&mut self, length: Duration) {
+        let started = Instant::now();
+        let spec = notice::Spec {
+            end_epoch_ms: log::epoch_ms() + length.as_millis(),
+            total_secs: length.as_secs().max(1),
+            lang: self.settings.lang,
+            corner: self.settings.notice_corner,
+            opacity: self.settings.notice_opacity,
+        };
+        let notice = notice::open(&self.app, &spec);
+        let labels = overlay::open(&self.app, &self.overlay_spec());
+        log::write(format!(
+            "notice-start secs={} windows={} build_ms={}",
+            length.as_secs(),
+            labels.len(),
+            started.elapsed().as_millis()
+        ));
+        self.phase = Phase::Notice(NoticeRun {
+            started,
+            ends: started + length,
+            notice,
+            windows: BreakWindows::new(labels),
+        });
+    }
+
+    fn notice_over(&mut self) {
+        // A call may have started during the notice.
+        if let Some(reason) = self.quiet_reason() {
+            self.cancel_notice("quiet time");
+            self.worked = self.due;
+            self.waiting_for = Some(reason);
+            return;
+        }
+        self.start_break("timer");
+    }
+
+    fn cancel_notice(&mut self, reason: &str) {
+        if !matches!(self.phase, Phase::Notice(_)) {
+            return;
+        }
+        if let Phase::Notice(run) = std::mem::replace(&mut self.phase, Phase::Working) {
+            notice::close(&self.app, run.notice.as_deref());
+            overlay::close(&self.app, &run.windows.labels);
+            log::write(format!("notice-cancelled reason={reason}"));
+        }
     }
 
     fn start_break(&mut self, cause: &str) {
         let started = Instant::now();
         self.breaks += 1;
         self.restart_timer(self.settings.work);
-        let spec = overlay::Spec {
-            end_epoch_ms: log::epoch_ms() + self.settings.break_len.as_millis(),
-            total_secs: self.settings.break_len.as_secs(),
-            lang: self.settings.lang,
+        // After a notice the windows already exist, and have usually loaded.
+        let windows = match std::mem::replace(&mut self.phase, Phase::Working) {
+            Phase::Notice(run) => {
+                notice::close(&self.app, run.notice.as_deref());
+                log::write(format!(
+                    "notice-end ready={}/{} after_ms={}",
+                    run.windows.ready.len(),
+                    run.windows.labels.len(),
+                    run.started.elapsed().as_millis()
+                ));
+                run.windows
+            }
+            _ => BreakWindows::new(overlay::open(&self.app, &self.overlay_spec())),
         };
-        let windows = overlay::open(&self.app, &spec);
         log::write(format!(
             "break-start n={} cause={cause} windows={} build_ms={}",
             self.breaks,
-            windows.len(),
+            windows.labels.len(),
             started.elapsed().as_millis()
         ));
+        for label in &windows.ready {
+            self.show_window(label, windows.is_primary(label));
+        }
         self.phase = Phase::Break(BreakRun {
             started,
-            ends: started + self.settings.break_len,
             windows,
-            shown: Vec::new(),
+            ends: None,
         });
+        self.start_countdown(false);
     }
 
     fn window_ready(&mut self, label: String) {
-        let Phase::Break(run) = &mut self.phase else {
-            return;
-        };
-        if !run.windows.contains(&label) || run.shown.contains(&label) {
-            return;
-        }
-        let focus = run.windows.first() == Some(&label);
-        if !self.settings.test_hidden {
-            overlay::show(&self.app, &label, focus);
-        }
-        log::write(format!(
-            "break-window-ready {label} ms={}",
-            run.started.elapsed().as_millis()
-        ));
-        run.shown.push(label);
-        if run.shown.len() == run.windows.len() {
-            log::write(format!(
-                "break-shown n={} ms={}",
-                self.breaks,
-                run.started.elapsed().as_millis()
-            ));
+        match &mut self.phase {
+            Phase::Notice(run) => {
+                let windows = &mut run.windows;
+                if windows.labels.contains(&label) && !windows.ready.contains(&label) {
+                    log::write(format!(
+                        "break-window-loaded {label} ms={}",
+                        run.started.elapsed().as_millis()
+                    ));
+                    windows.ready.push(label);
+                }
+            }
+            Phase::Break(run) => {
+                let windows = &mut run.windows;
+                if !windows.labels.contains(&label) || windows.ready.contains(&label) {
+                    return;
+                }
+                windows.ready.push(label.clone());
+                let primary = windows.is_primary(&label);
+                let since_start = run.started.elapsed();
+                let countdown = run.ends;
+                self.show_window(&label, primary);
+                log::write(format!(
+                    "break-window-ready {label} ms={}",
+                    since_start.as_millis()
+                ));
+                if let Some((_, end_epoch_ms)) = countdown {
+                    // Its page loaded after the countdown began elsewhere.
+                    overlay::start_countdown(&self.app, &label, end_epoch_ms);
+                }
+                self.start_countdown(false);
+            }
+            _ => {}
         }
     }
 
-    /// Safety net: a page that never reported ready must not leave its window hidden.
-    fn show_late_windows(&mut self) {
+    /// Starts the break's countdown once every window is on screen (or now,
+    /// with `force`). From here the break lasts its full length.
+    fn start_countdown(&mut self, force: bool) {
         let Phase::Break(run) = &mut self.phase else {
             return;
         };
-        for (index, label) in run.windows.iter().enumerate() {
-            if !run.shown.contains(label) {
-                if !self.settings.test_hidden {
-                    overlay::show(&self.app, label, index == 0);
-                }
-                log::write(format!("break-window-timeout {label}"));
-                run.shown.push(label.clone());
-            }
+        if run.ends.is_some() || !(force || run.windows.all_ready()) {
+            return;
         }
+        let ends = Instant::now() + self.settings.break_len;
+        let end_epoch_ms = log::epoch_ms() + self.settings.break_len.as_millis();
+        for label in &run.windows.ready {
+            overlay::start_countdown(&self.app, label, end_epoch_ms);
+        }
+        run.ends = Some((ends, end_epoch_ms));
+        log::write(format!(
+            "break-shown n={} ms={}",
+            self.breaks,
+            run.started.elapsed().as_millis()
+        ));
+    }
+
+    /// Shows a break window; the primary monitor's one gets the focus.
+    fn show_window(&self, label: &str, primary: bool) {
+        if !self.settings.test_hidden {
+            overlay::show(&self.app, label, primary);
+        }
+    }
+
+    /// Safety net: a page that never reported ready must not leave its window
+    /// hidden, nor hold the countdown.
+    fn show_late_windows(&mut self) {
+        let Phase::Break(run) = &self.phase else {
+            return;
+        };
+        let windows = &run.windows;
+        for label in windows.labels.iter().filter(|l| !windows.ready.contains(l)) {
+            self.show_window(label, windows.is_primary(label));
+            log::write(format!("break-window-timeout {label}"));
+        }
+        self.start_countdown(true);
     }
 
     fn end_break(&mut self, reason: &str) {
+        if !matches!(self.phase, Phase::Break(_)) {
+            return;
+        }
         if let Phase::Break(run) = std::mem::replace(&mut self.phase, Phase::Working) {
-            overlay::close(&self.app, &run.windows);
+            overlay::close(&self.app, &run.windows.labels);
             self.restart_timer(self.settings.work);
             log::write(format!(
                 "break-end n={} reason={reason} after_ms={}",
@@ -383,9 +594,11 @@ impl Engine {
         self.worked = Duration::ZERO;
         self.due = due;
         self.waiting_for = None;
+        self.waiting_apps.clear();
     }
 
     fn quit(&mut self) {
+        self.cancel_notice("quit");
         self.end_break("quit");
         log::write("quit");
         self.app.exit(0);
@@ -393,43 +606,103 @@ impl Engine {
 
     fn show_status(&mut self) {
         let s = &self.strings;
-        let status = match &self.phase {
-            Phase::Break(_) => s.get("tray.on_break"),
+        let counter = self.settings.tray_counter;
+        let (status, badge) = match &self.phase {
+            Phase::Break(_) => (s.get("tray.on_break"), Badge::None),
             Phase::Paused { until } => {
                 let left = until.saturating_duration_since(Instant::now());
-                s.fill(
-                    "tray.paused",
-                    &[("minutes", s.number(minutes_rounded_up(left)))],
-                )
+                let status = s.fill("tray.paused", &[("time", clock(s, left))]);
+                (status, Badge::Paused)
+            }
+            Phase::Notice(run) => {
+                let left = run.ends.saturating_duration_since(Instant::now());
+                let status = s.fill("tray.next_break", &[("time", clock(s, left))]);
+                (status, countdown_badge(left))
             }
             Phase::Working => {
                 if let Some(reason) = &self.waiting_for {
-                    s.fill("tray.waiting", &[("reason", reason.clone())])
+                    (
+                        s.fill("tray.waiting", &[("reason", reason.clone())]),
+                        Badge::None,
+                    )
                 } else if self.away {
-                    s.get("tray.away")
+                    (s.get("tray.away"), Badge::None)
                 } else {
                     let left = self.due.saturating_sub(self.worked);
-                    if left < Duration::from_secs(60) {
-                        s.get("tray.next_break_soon")
-                    } else {
-                        s.fill(
-                            "tray.next_break",
-                            &[("minutes", s.number(minutes_rounded_up(left)))],
-                        )
-                    }
+                    let status = s.fill("tray.next_break", &[("time", clock(s, left))]);
+                    (status, countdown_badge(left))
                 }
             }
         };
-        if status != self.shown_status {
-            if let Some(tray) = &self.tray {
-                tray.set_status(&s.get("app.name"), &status);
-                tray.set_paused(matches!(self.phase, Phase::Paused { .. }));
-            }
-            self.shown_status = status;
+        let view = tray::View {
+            status,
+            badge: if counter { badge } else { Badge::None },
+            paused: matches!(self.phase, Phase::Paused { .. }),
+            waiting_for: self
+                .waiting_apps
+                .iter()
+                .map(|a| app_name(a).to_string())
+                .collect(),
+        };
+        if let Some(tray) = &mut self.tray {
+            tray.show(view, &self.strings);
         }
     }
 }
 
-fn minutes_rounded_up(d: Duration) -> u64 {
-    d.as_secs().div_ceil(60)
+/// Whole seconds left, rounded up, so the display reaches 0 only at the end.
+fn seconds_left(d: Duration) -> u64 {
+    d.as_secs() + u64::from(d.subsec_nanos() > 0)
+}
+
+/// "4:05", in the language's digits.
+fn clock(s: &Strings, d: Duration) -> String {
+    let secs = seconds_left(d);
+    let text = format!("{}:{:02}", secs / 60, secs % 60);
+    s.digits(&text)
+}
+
+/// Minutes on the tray icon, or seconds in the last minute.
+fn countdown_badge(left: Duration) -> Badge {
+    let secs = seconds_left(left);
+    if secs < 60 {
+        Badge::Seconds(secs)
+    } else {
+        Badge::Minutes(secs.div_ceil(60))
+    }
+}
+
+/// "Telegram.exe" → "Telegram".
+fn app_name(app: &str) -> &str {
+    app.strip_suffix(".exe").unwrap_or(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn badge_switches_to_seconds_in_the_last_minute() {
+        assert_eq!(countdown_badge(Duration::from_secs(301)), Badge::Minutes(6));
+        assert_eq!(countdown_badge(Duration::from_secs(300)), Badge::Minutes(5));
+        assert_eq!(countdown_badge(Duration::from_secs(60)), Badge::Minutes(1));
+        assert_eq!(
+            countdown_badge(Duration::from_millis(59_200)),
+            Badge::Minutes(1)
+        );
+        assert_eq!(countdown_badge(Duration::from_secs(59)), Badge::Seconds(59));
+        assert_eq!(
+            countdown_badge(Duration::from_millis(400)),
+            Badge::Seconds(1)
+        );
+    }
+
+    #[test]
+    fn clock_rounds_up() {
+        let en = Strings::load(Lang::En);
+        assert_eq!(clock(&en, Duration::from_millis(272_300)), "4:33");
+        assert_eq!(clock(&en, Duration::from_secs(5)), "0:05");
+        let fa = Strings::load(Lang::Fa);
+        assert_eq!(clock(&fa, Duration::from_secs(65)), "۱:۰۵");
+    }
 }

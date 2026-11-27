@@ -19,6 +19,11 @@ use windows_sys::Win32::UI::Shell::{
 
 use super::{Fullscreen, QuietSignals};
 
+/// Every running audio session, recording and playing, with its peak level.
+pub fn audio_sessions() -> Vec<super::AudioSession> {
+    microphone::sessions()
+}
+
 pub(super) fn snapshot() -> QuietSignals {
     QuietSignals {
         microphone: microphone::users(),

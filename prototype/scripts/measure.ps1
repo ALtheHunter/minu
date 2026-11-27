@@ -33,7 +33,7 @@ $Exe = (Resolve-Path $Exe).Path
 $Log = Join-Path ([IO.Path]::GetTempPath()) 'minu-prototype-measure.log'
 $Cores = [Environment]::ProcessorCount
 $TestVariables = 'MINU_LOG', 'MINU_WORK_SECS', 'MINU_BREAK_SECS', 'MINU_IDLE_PAUSE_SECS',
-    'MINU_IDLE_RESET_SECS', 'MINU_IGNORE_QUIET', 'MINU_EXIT_AFTER_SECS'
+    'MINU_IDLE_RESET_SECS', 'MINU_IGNORE_QUIET', 'MINU_NOTICE_SECS', 'MINU_EXIT_AFTER_SECS'
 
 function Get-EpochMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 
@@ -45,6 +45,7 @@ function Start-Prototype([int]$WorkSecs, [int]$ExitAfterSecs) {
     $env:MINU_IDLE_PAUSE_SECS = '1000000'  # your idle time must not stop the timer
     $env:MINU_IDLE_RESET_SECS = '1000000'
     $env:MINU_IGNORE_QUIET = '1'           # break even if you are in a call
+    $env:MINU_NOTICE_SECS = '0'            # time the break windows from a cold start
     $env:MINU_EXIT_AFTER_SECS = "$ExitAfterSecs"
     $startedMs = Get-EpochMs
     $process = Start-Process -FilePath $Exe -PassThru

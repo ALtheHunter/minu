@@ -3,13 +3,14 @@
   "app.name": "مینو (نمونهٔ آزمایشی)",
   "brand": "مینو",
   "tray.starting": "در حال شروع…",
-  "tray.next_break": "استراحت بعدی تا {minutes} دقیقهٔ دیگر",
-  "tray.next_break_soon": "استراحت بعدی تا کمتر از یک دقیقهٔ دیگر",
+  "tray.next_break": "استراحت بعدی تا {time} دیگر",
   "tray.on_break": "در حال استراحت",
-  "tray.paused": "متوقف، {minutes} دقیقه مانده",
+  "tray.paused": "متوقف، {time} مانده",
   "tray.waiting": "استراحت منتظر است: {reason}",
   "tray.away": "دور از رایانه: زمان‌سنج متوقف است",
   "tray.break_now": "همین حالا استراحت کن",
+  "tray.stop_waiting": "منتظر {apps} نمان",
+  "tray.stop_waiting_none": "منتظر این برنامه نمان",
   "tray.pause_30": "توقف برای ۳۰ دقیقه",
   "tray.pause_60": "توقف برای ۱ ساعت",
   "tray.resume": "ادامه",
@@ -24,5 +25,6 @@
   "break.seconds_left": "{seconds} ثانیه مانده",
   "break.postpone": "۵ دقیقهٔ دیگر",
   "break.skip": "رد کردن",
-  "break.hint": "برای رد کردن، Esc را بزنید"
+  "break.hint": "برای رد کردن، Esc را بزنید",
+  "notice.text": "استراحت تا {seconds} ثانیهٔ دیگر"
 }

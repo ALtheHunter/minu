@@ -3,13 +3,14 @@
   "app.name": "Minu Prototype",
   "brand": "Minu",
   "tray.starting": "Starting…",
-  "tray.next_break": "Next break in {minutes} min",
-  "tray.next_break_soon": "Next break in less than a minute",
+  "tray.next_break": "Next break in {time}",
   "tray.on_break": "On a break",
-  "tray.paused": "Paused, {minutes} min left",
+  "tray.paused": "Paused, {time} left",
   "tray.waiting": "Break waiting: {reason}",
   "tray.away": "Away: the timer is stopped",
   "tray.break_now": "Take a break now",
+  "tray.stop_waiting": "Don't wait for {apps}",
+  "tray.stop_waiting_none": "Don't wait for this app",
   "tray.pause_30": "Pause for 30 minutes",
   "tray.pause_60": "Pause for 1 hour",
   "tray.resume": "Resume",
@@ -24,5 +25,6 @@
   "break.seconds_left": "{seconds} seconds left",
   "break.postpone": "In 5 minutes",
   "break.skip": "Skip",
-  "break.hint": "Press Esc to skip"
+  "break.hint": "Press Esc to skip",
+  "notice.text": "Break in {seconds} s"
 }
