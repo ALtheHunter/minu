@@ -1,10 +1,17 @@
+/* The break screen. Classes on <html>, set by break.js from the app's
+   settings: style-fullscreen or style-window, see-through, fading and
+   fade-fade or fade-zoom, scene-on; then shown and leaving while it fades. */
 :root {
   color-scheme: dark;
-  --bg-top: #173f4a;
-  --bg: #0e1e25; /* keep in sync with BACKGROUND in src/overlay.rs */
+  --bg-top: 23 63 74; /* #173f4a, as RGB, so the alpha can change */
+  --bg: 14 30 37; /* #0e1e25; keep in sync with BACKGROUND in src/overlay.rs */
+  --alpha: 1; /* how solid the background is (from the app) */
+  --scrim: 0; /* a soft shade behind the text on a see-through screen */
+  --fade-ms: 600ms;
   --text: #eef4f2;
   --muted: #a9c1bd;
   --accent: #6fd3b8;
+  --accent-rgb: 111 211 184;
   --track: rgb(255 255 255 / 0.12);
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
 }
@@ -25,16 +32,36 @@ body {
 }
 
 body {
-  display: grid;
-  place-items: center;
   overflow: hidden;
-  background: radial-gradient(120% 90% at 50% 0%, var(--bg-top) 0%, var(--bg) 65%);
   color: var(--text);
   cursor: default;
   user-select: none;
 }
 
+/* Everything on the break screen. A transparent window shows what is behind
+   it wherever --alpha is below 1. */
+.screen {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(
+    120% 90% at 50% 0%,
+    rgb(var(--bg-top) / var(--alpha)) 0%,
+    rgb(var(--bg) / var(--alpha)) 65%
+  );
+}
+
+/* Window style: a card with rounded corners that fills the window. */
+.style-window .screen {
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 18px;
+}
+
 main {
+  position: relative;
+  isolation: isolate;
   max-width: 42rem;
   padding: 2rem;
   text-align: center;
@@ -46,6 +73,20 @@ main {
 main.visible {
   opacity: 1;
   transform: none;
+}
+
+/* See-through: keep the text readable over whatever is behind. */
+.see-through main::before {
+  content: "";
+  position: absolute;
+  inset: -20% -25%;
+  z-index: -1;
+  background: radial-gradient(closest-side, rgb(var(--bg) / var(--scrim)) 45%, transparent);
+  pointer-events: none;
+}
+
+.see-through main {
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 0 14px rgb(0 0 0 / 0.35);
 }
 
 .brand {
@@ -97,10 +138,12 @@ h1 {
   stroke: var(--track);
 }
 
+/* No transition here: the ring changes 4 times a second, so a transition
+   would redraw it 60 times a second for the whole break (half a CPU core on
+   three monitors). */
 .ring .progress {
   stroke: var(--accent);
   stroke-linecap: round;
-  transition: stroke-dashoffset 250ms linear;
 }
 
 .count {
@@ -131,6 +174,10 @@ button {
   cursor: pointer;
 }
 
+.see-through button {
+  background: rgb(var(--bg) / 0.55);
+}
+
 button:hover {
   background: rgb(255 255 255 / 0.12);
 }
@@ -156,9 +203,177 @@ button:focus-visible {
   white-space: nowrap;
 }
 
+/* Small windows and screens: tighter spacing, a smaller ring. */
+@media (max-height: 760px) {
+  main {
+    padding: 1.25rem;
+  }
+
+  .brand {
+    margin-bottom: 1rem;
+  }
+
+  h1 {
+    margin-bottom: 0.6rem;
+  }
+
+  .message {
+    margin-bottom: 1.5rem;
+  }
+
+  .ring {
+    width: 8.5rem;
+    height: 8.5rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .count {
+    font-size: 2.4rem;
+  }
+}
+
+/* Fades. The window is on screen but fully see-through until the app
+   calls minuShow (class "shown"); minuHide (class "leaving") fades it out. */
+.fading .screen {
+  opacity: 0;
+  transition:
+    opacity var(--fade-ms) ease-out,
+    transform var(--fade-ms) cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.fade-zoom .screen {
+  transform: scale(1.04);
+}
+
+.shown .screen {
+  opacity: 1;
+  transform: none;
+}
+
+.leaving .screen {
+  opacity: 0;
+  transition-timing-function: ease-in;
+}
+
+.fade-zoom.leaving .screen {
+  transform: scale(1.02);
+}
+
+/* The bubbles scene: soft bubbles rising slowly behind the text, and a light
+   that drifts. Only transforms and opacity change, which the browser
+   engine's compositor moves on the graphics chip without redrawing the page.
+   Keep CSS variables out of the keyframes: they make every frame run on the
+   page's main thread (about twice the CPU). It runs only while the break is on
+   screen. */
+.scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.scene-on .scene::before {
+  content: "";
+  position: absolute;
+  top: calc(35% - 45vmax);
+  left: calc(50% - 45vmax);
+  width: 90vmax;
+  height: 90vmax;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(var(--accent-rgb) / 0.11),
+    rgb(var(--accent-rgb) / 0.04) 55%,
+    transparent
+  );
+  animation: drift 28s ease-in-out infinite alternate paused;
+  will-change: transform;
+}
+
+.bubble {
+  position: absolute;
+  bottom: 0;
+  left: var(--x);
+  width: var(--size);
+  height: var(--size);
+  margin-left: calc(var(--size) / -2);
+  opacity: 0;
+  animation: rise var(--duration) linear var(--delay) infinite paused;
+  will-change: transform, opacity;
+}
+
+/* The bubble itself: a faint body, a brighter rim, and a highlight. Its
+   opacity sets how bright it gets; the rise animation fades it in and out. */
+.bubble-body {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  opacity: var(--peak);
+  background: radial-gradient(
+    circle at 33% 28%,
+    rgb(255 255 255 / 0.6) 0 3%,
+    rgb(255 255 255 / 0.1) 12%,
+    rgb(var(--accent-rgb) / 0.06) 40%,
+    rgb(var(--accent-rgb) / 0.16) 64%,
+    rgb(190 240 228 / 0.42) 70%,
+    transparent 72%
+  );
+  animation: sway var(--sway) ease-in-out var(--delay) infinite alternate paused;
+  will-change: transform;
+}
+
+.shown .scene::before,
+.shown .bubble,
+.shown .bubble-body {
+  animation-play-state: running;
+}
+
+@keyframes rise {
+  0% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  12%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-100vh);
+    opacity: 0;
+  }
+}
+
+@keyframes sway {
+  from {
+    transform: translateX(-1.6vmin);
+  }
+  to {
+    transform: translateX(1.6vmin);
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translate(-8vmax, -3vmax) scale(1);
+  }
+  to {
+    transform: translate(8vmax, 5vmax) scale(1.15);
+  }
+}
+
+/* Reduced motion (a system setting): no scene, no zoom, no sliding. A plain
+   fade stays, as it does not move anything. */
 @media (prefers-reduced-motion: reduce) {
-  main,
-  .ring .progress {
+  main {
     transition: none;
+  }
+
+  .fade-zoom .screen,
+  .fade-zoom.leaving .screen {
+    transform: none;
+  }
+
+  .scene {
+    display: none;
   }
 }

@@ -21,6 +21,13 @@ This is not the app. The real app will get its own architecture and code.
   countdown, "In 5 minutes", "Skip", and Esc to skip. They load hidden during
   the notice and appear at once. The countdown starts only when every window
   is on screen, so a slow start never shortens the break.
+- **Break screen looks** (to test what the stack can do): full screen or a
+  movable, resizable window on each monitor; an adjustable see-through
+  background, so things behind stay visible (text and buttons stay solid);
+  a fade or a zoom in and out; an optional animated scene, soft rising
+  bubbles, that runs only while a break is on screen and turns off when the
+  system asks for reduced motion; and on Windows an optional blur of what is
+  behind. See [Break screen looks](#break-screen-looks).
 - **Idle detection:** after 1 minute without keyboard or mouse input the timer
   stops; 5 minutes away counts as a break; so does sleep.
 - **Quiet-time signals (Windows):** a due break waits while any app uses the
@@ -81,6 +88,13 @@ The prototype reads these environment variables:
 | `MINU_NOTICE_OPACITY` | `0.88` | How solid the notice is, from `0.2` to `1` |
 | `MINU_AFTER_QUIET_SECS` | `60` | After a call or full-screen app ends, the break waits this long |
 | `MINU_TRAY_COUNTER` | `1` | `0`: keep the plain icon, without the minutes |
+| `MINU_BREAK_STYLE` | `fullscreen` | `fullscreen`, or `window`: a movable, resizable window in the middle of each monitor |
+| `MINU_BREAK_OPACITY` | `1` | How solid the break screen's background is, from `0` (only the text) to `1` |
+| `MINU_BREAK_FADE` | `none` | `none`, `fade`, or `zoom` (a fade while settling from slightly larger) |
+| `MINU_BREAK_FADE_MS` | `600` | How long a fade takes, from `100` to `3000` ms |
+| `MINU_BREAK_SCENE` | `none` | `none`, or `bubbles`: soft bubbles rising behind the text |
+| `MINU_BREAK_SCENE_MONITORS` | `all` | `all`, or `main`: the scene only on the main monitor, the others plain (uses less power) |
+| `MINU_BREAK_BLUR` | | `1`: blur what is behind the break screen (Windows only; use it with `MINU_BREAK_OPACITY` below `1`) |
 | `MINU_IGNORE_QUIET` | | `1`: break even during a call or a full-screen app |
 | `MINU_EXIT_AFTER_SECS` | | Quit by itself after this long |
 | `MINU_TEST_HIDDEN` | | `1`: create and close break windows, but never show them (leak tests) |
@@ -92,6 +106,39 @@ For example, a break every 30 seconds in Persian (PowerShell):
 ```powershell
 $env:MINU_WORK_SECS = 30; $env:MINU_LANG = "fa"; cargo run -p minu-prototype
 ```
+
+Or a see-through break with a fade and the bubbles scene:
+
+```powershell
+$env:MINU_WORK_SECS = 30; $env:MINU_BREAK_OPACITY = 0.6; $env:MINU_BREAK_FADE = "fade"; $env:MINU_BREAK_SCENE = "bubbles"; cargo run -p minu-prototype
+```
+
+## Break screen looks
+
+- **Cheapest first:** a plain, solid, full-screen break uses an opaque
+  window. A see-through background, a fade, the window style, or blur need a
+  transparent window, and the page draws its own background.
+- **A fade never shortens a break.** The countdown holds at the full time
+  while the windows fade in, and the fade out comes after the full break.
+  While a window fades out, clicks already pass through it.
+- **Window style:** drag the window by its background; resize it from its
+  edges. It stays on top.
+- **The bubbles scene** is plain CSS: only `transform` and `opacity` change,
+  which the browser engine's compositor moves on the graphics chip without
+  redrawing the page. It is paused until the window is on screen, and it
+  ends with the window, so nothing runs between breaks.
+- **Reduced motion:** when the system asks for less motion
+  (`prefers-reduced-motion`: on Windows, Settings › Accessibility › Visual
+  effects › Animation effects off; on macOS, Reduce motion; on GNOME,
+  Animations off), the scene and the zoom are off. A plain fade stays, as it
+  moves nothing. To try it without changing the setting on Windows, start the
+  app with `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--force-prefers-reduced-motion"`.
+- **macOS:** a see-through web page needs Tauri's `macos-private-api` option,
+  which the Mac App Store does not allow. The prototype leaves it off, so on
+  macOS the break screen stays solid and appears at once; the window style
+  and the scene work.
+- **Linux:** see-through windows need a compositing desktop (GNOME, KDE, and
+  the common Wayland desktops are). Blur is not supported.
 
 ## Idle detection
 
@@ -138,6 +185,11 @@ over the app and the WebView2 processes it starts.
 `./scripts/leak-test.ps1` runs 30 break cycles with hidden windows and checks
 that memory, handles, and threads stay flat.
 
+`./scripts/measure-looks.ps1` shows one 25-second break for each look (plain,
+see-through, animated, both, the scene on the main monitor only, window
+style, blur) and measures CPU, graphics (GPU), and memory during the break,
+and in the tray before and after it.
+
 ## Results on Windows
 
 Release build, on a 4-core laptop with 8 GB of RAM, Windows 11, and three
@@ -162,3 +214,42 @@ process drawing three large monitors. Ideas if that matters later: one web
 page on the main monitor and plain dimmed windows on the others, or software
 rendering. If one second ever feels slow, the windows can be created hidden a
 few seconds before the break.
+
+### Break screen looks on Windows
+
+Same laptop (Intel Iris Xe graphics), three monitors: 2560×1440 at 125%,
+1920×1200 at 150%, and 1440×2560 at 125%. Release build,
+`./scripts/measure-looks.ps1`, 10 seconds measured in the middle of a
+25-second break. CPU is in % of one core (the laptop has 8 logical cores);
+dwm.exe is Windows' compositor, which uses about 7% of one core anyway; GPU is
+the 3D engine's use by all processes, as Task Manager counts it.
+
+| Look | App CPU | dwm.exe CPU | GPU | Memory during the break |
+|---|---|---|---|---|
+| Plain (today's look) | 4.5% | 7% | 0% | 39 MB |
+| See-through (0.6), with a fade | 12% | 7% | 0% | 205 MB |
+| Blur (see-through 0.35), with a fade | 5% | 7% | 4% | 62 MB |
+| Bubbles, all monitors | 36% | 12% | 35% | 295 MB |
+| Bubbles, main monitor only | 19% | 9% | 12% | 162 MB |
+| See-through and bubbles, all monitors | 47 to 70% | 37 to 51% | 84 to 94% | 225 to 373 MB |
+| See-through and bubbles, main monitor only | 26% | 22% | 42% | 79 MB |
+| Window style (0.9, zoom, bubbles) | 37% | 24% | 40% | 236 MB |
+
+- **In the tray, before and after every look:** 0 to 0.3% CPU, about 2 MB,
+  1 process. Nothing of a break stays behind.
+- **Still pictures cost almost nothing,** see-through and blur included:
+  once drawn, the screen does not change. A fade lasts only 0.6 s.
+- **Motion costs graphics work on every monitor,** 60 times a second. On a
+  see-through screen, Windows must also redraw the desktop behind every
+  frame, which nearly fills this laptop's graphics chip on three monitors.
+  The scene on the main monitor only halves the cost. Stepping the scene at
+  30 frames a second from a timer saved little (39% instead of about 45% of
+  one core in a quick test), so the prototype keeps plain CSS animations.
+- **Two traps, both fixed:** a CSS transition on the countdown ring redrew it
+  all the time and cost about half a core during every break (now 4.5%); and
+  CSS variables inside the scene's keyframes moved every frame to the page's
+  main thread, which about doubled the scene's CPU. Before both fixes the
+  bubbles cost 150% of one core; after them, about 50% (debug build).
+- **Memory during a break varies a lot** between runs (WebView2's graphics
+  process); transparent windows and the scene use more graphics memory
+  (164 MB for plain, about 300 MB for see-through with bubbles).

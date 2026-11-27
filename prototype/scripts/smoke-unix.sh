@@ -11,6 +11,8 @@
 #
 # macOS: memory is RSS of the app plus the WebKit XPC services, which macOS
 # starts outside the app's process tree.
+#
+# The break screen look comes from the caller's environment (MINU_BREAK_*).
 
 set -euo pipefail
 
@@ -74,4 +76,7 @@ wait "$PID" || true
 echo "== Event log =="
 cat "$LOG"
 grep -q 'break-shown n=2' "$LOG" || { echo "FAIL: the second break never showed"; exit 1; }
+if [[ -n ${MINU_BREAK_SCENE:-} ]]; then
+    grep -q "page scene=$MINU_BREAK_SCENE" "$LOG" || { echo "FAIL: the break page never started its scene"; exit 1; }
+fi
 echo "PASS"

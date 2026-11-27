@@ -101,6 +101,23 @@ jobs:
       - name: Smoke test and memory (macOS)
         if: runner.os == 'macOS'
         run: bash scripts/smoke-unix.sh target/release/minu-prototype
+      - name: Smoke test with the fancy break looks (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          MINU_BREAK_STYLE: window
+          MINU_BREAK_OPACITY: "0.7"
+          MINU_BREAK_FADE: zoom
+          MINU_BREAK_SCENE: bubbles
+        run: xvfb-run -a dbus-run-session -- bash scripts/smoke-unix.sh target/release/minu-prototype
+      - name: Smoke test with the fancy break looks (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MINU_BREAK_STYLE: window
+          MINU_BREAK_OPACITY: "0.7"
+          MINU_BREAK_FADE: zoom
+          MINU_BREAK_SCENE: bubbles
+        run: bash scripts/smoke-unix.sh target/release/minu-prototype
       - name: Measure (Windows)
         if: runner.os == 'Windows'
         continue-on-error: true

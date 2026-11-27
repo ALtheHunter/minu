@@ -24,7 +24,7 @@ use crate::i18n::Strings;
 use crate::log;
 use crate::notice;
 use crate::overlay;
-use crate::settings::{Lang, Settings};
+use crate::settings::{Lang, Settings, Transition};
 use crate::tray::{self, Tray};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -407,6 +407,7 @@ impl Engine {
         overlay::Spec {
             total_secs: self.settings.break_len.as_secs(),
             lang: self.settings.lang,
+            look: self.settings.look,
         }
     }
 
@@ -454,7 +455,8 @@ impl Engine {
         }
         if let Phase::Notice(run) = std::mem::replace(&mut self.phase, Phase::Working) {
             notice::close(&self.app, run.notice.as_deref());
-            overlay::close(&self.app, &run.windows.labels);
+            // The windows were never shown: no fade.
+            overlay::close(&self.app, &run.windows.labels, Duration::ZERO);
             log::write(format!("notice-cancelled reason={reason}"));
         }
     }
@@ -531,7 +533,8 @@ impl Engine {
     }
 
     /// Starts the break's countdown once every window is on screen (or now,
-    /// with `force`). From here the break lasts its full length.
+    /// with `force`). From here the break lasts its full length. With a fade,
+    /// the countdown holds at the full time while the windows fade in.
     fn start_countdown(&mut self, force: bool) {
         let Phase::Break(run) = &mut self.phase else {
             return;
@@ -539,8 +542,9 @@ impl Engine {
         if run.ends.is_some() || !(force || run.windows.all_ready()) {
             return;
         }
-        let ends = Instant::now() + self.settings.break_len;
-        let end_epoch_ms = log::epoch_ms() + self.settings.break_len.as_millis();
+        let length = self.settings.look.fade_time() + self.settings.break_len;
+        let ends = Instant::now() + length;
+        let end_epoch_ms = log::epoch_ms() + length.as_millis();
         for label in &run.windows.ready {
             overlay::start_countdown(&self.app, label, end_epoch_ms);
         }
@@ -578,7 +582,11 @@ impl Engine {
             return;
         }
         if let Phase::Break(run) = std::mem::replace(&mut self.phase, Phase::Working) {
-            overlay::close(&self.app, &run.windows.labels);
+            overlay::close(
+                &self.app,
+                &run.windows.labels,
+                self.settings.look.fade_time(),
+            );
             self.restart_timer(self.settings.work);
             log::write(format!(
                 "break-end n={} reason={reason} after_ms={}",
@@ -599,6 +607,8 @@ impl Engine {
 
     fn quit(&mut self) {
         self.cancel_notice("quit");
+        // The app exits now: no time for a fade.
+        self.settings.look.fade = Transition::None;
         self.end_break("quit");
         log::write("quit");
         self.app.exit(0);

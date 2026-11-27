@@ -27,12 +27,28 @@ use crate::engine::Command;
 /// Lets the break windows send commands to the engine thread.
 struct EngineChannel(Sender<Command>);
 
-/// The break page has painted; the engine may show its window.
+/// The break page has painted; the engine may show its window. `info`
+/// tells the log what the page chose, for example whether the system asks
+/// for reduced motion.
 #[tauri::command]
-fn break_ready(window: tauri::WebviewWindow, engine: tauri::State<'_, EngineChannel>) {
+fn break_ready(
+    window: tauri::WebviewWindow,
+    engine: tauri::State<'_, EngineChannel>,
+    info: Option<String>,
+) {
+    if let Some(info) = info {
+        log::write(format!("{} page {info}", window.label()));
+    }
     let _ = engine
         .0
         .send(Command::WindowReady(window.label().to_string()));
+}
+
+/// Window style: the user pressed the mouse on the break window's background
+/// and may now drag it.
+#[tauri::command]
+fn drag_break_window(window: tauri::WebviewWindow) {
+    let _ = window.start_dragging();
 }
 
 #[tauri::command]
@@ -62,6 +78,7 @@ fn main() {
         .manage(EngineChannel(sender))
         .invoke_handler(tauri::generate_handler![
             break_ready,
+            drag_break_window,
             skip_break,
             postpone_break
         ])

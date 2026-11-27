@@ -8,23 +8,26 @@
     <script src="break.js" defer></script>
   </head>
   <body>
-    <main>
-      <p class="brand" data-i18n="brand"></p>
-      <h1 data-i18n="break.title"></h1>
-      <p class="message" data-i18n="break.message"></p>
-      <div class="ring">
-        <svg viewBox="0 0 120 120" aria-hidden="true">
-          <circle class="track" cx="60" cy="60" r="52" />
-          <circle class="progress" id="progress" cx="60" cy="60" r="52" />
-        </svg>
-        <span class="count" id="count" aria-hidden="true"></span>
-      </div>
-      <p class="visually-hidden" id="seconds-left"></p>
-      <div class="actions">
-        <button type="button" id="postpone" data-i18n="break.postpone"></button>
-        <button type="button" id="skip" data-i18n="break.skip"></button>
-      </div>
-      <p class="hint" data-i18n="break.hint"></p>
-    </main>
+    <div class="screen" id="screen">
+      <div class="scene" id="scene" aria-hidden="true"></div>
+      <main>
+        <p class="brand" data-i18n="brand"></p>
+        <h1 data-i18n="break.title"></h1>
+        <p class="message" data-i18n="break.message"></p>
+        <div class="ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52" />
+            <circle class="progress" id="progress" cx="60" cy="60" r="52" />
+          </svg>
+          <span class="count" id="count" aria-hidden="true"></span>
+        </div>
+        <p class="visually-hidden" id="seconds-left"></p>
+        <div class="actions">
+          <button type="button" id="postpone" data-i18n="break.postpone"></button>
+          <button type="button" id="skip" data-i18n="break.skip"></button>
+        </div>
+        <p class="hint" data-i18n="break.hint"></p>
+      </main>
+    </div>
   </body>
 </html>
